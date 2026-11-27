@@ -5,11 +5,11 @@
 //
 // ?seed=N fixes the run's pattern. ?shot=start|play|play2|end (with &seed=N) stages that scene
 // instead of running the loop, paints it twice and sets window.__shotReady for a screenshot.
-import { BEST_KEY, LIVES, STEP, ZONES } from './config.js';
+import { BEST_KEY, LIVES, PLAYER, STEP, ZONES } from './config.js';
 import { createRandom } from './random.js';
 import {
-  createWorld, EVENT_CORN, EVENT_DOUBLE, EVENT_GOLDEN, EVENT_HIT, EVENT_JUMP, EVENT_LIFE,
-  EVENT_OVER, EVENT_ZONE,
+  createWorld, EVENT_COMBO, EVENT_CORN, EVENT_DOUBLE, EVENT_GOLDEN, EVENT_HIT, EVENT_JUMP,
+  EVENT_LIFE, EVENT_NEARMISS, EVENT_OVER, EVENT_ZONE, KIND_SIGN,
 } from './world.js';
 import { ACTION_CONFIRM, ACTION_JUMP, ACTION_MUTE, ACTION_PAUSE, createInput } from './input.js';
 import { createRenderer, SCREEN_OVER, SCREEN_PAUSED, SCREEN_PLAY, SCREEN_TITLE } from './render.js';
@@ -113,6 +113,8 @@ function runGame() {
     if (events & EVENT_DOUBLE) sound.doubleJump();
     if (events & EVENT_CORN) sound.corn();
     if (events & EVENT_GOLDEN) sound.golden();
+    if (events & EVENT_NEARMISS) sound.corn();
+    if (events & EVENT_COMBO) sound.life();
     if (events & EVENT_LIFE) {
       sound.life();
       announce(`Extra life! ${world.state.lives} lives.`);
@@ -127,6 +129,39 @@ function runGame() {
     }
   }
 
+  // First-run teaching hints: shown once per session, before the first jumpable obstacle and
+  // the first dinner sign, and retired as soon as the player does the thing they teach.
+  const hints = { jumpDone: false, duckDone: false };
+
+  function updateHints(events) {
+    const state = world.state;
+    state.hintText = null;
+    state.hintAlpha = 0;
+    if (screen !== SCREEN_PLAY) return;
+    const front = PLAYER.x + PLAYER.halfWidth;
+    let jumpDist = Infinity;
+    let signDist = Infinity;
+    for (const ob of state.obstacles) {
+      if (!ob.active) continue;
+      const dist = ob.x - front;
+      if (ob.kind === KIND_SIGN) { if (dist < signDist) signDist = dist; }
+      else if (dist < jumpDist) jumpDist = dist;
+    }
+    if (!hints.jumpDone) {
+      if (events & EVENT_JUMP) { hints.jumpDone = true; return; }
+      if (jumpDist > 120 && jumpDist < 720) {
+        state.hintText = 'SPACE / TAP — JUMP!';
+        state.hintAlpha = jumpDist < 240 ? Math.max(0.25, jumpDist / 240) : 0.95;
+      }
+    } else if (!hints.duckDone) {
+      if (state.player.ducking && signDist < 340) { hints.duckDone = true; return; }
+      if (signDist > 120 && signDist < 720) {
+        state.hintText = '↓ — DUCK!';
+        state.hintAlpha = signDist < 240 ? Math.max(0.25, signDist / 240) : 0.95;
+      }
+    }
+  }
+
   function step() {
     if (screen === SCREEN_TITLE) {
       world.step(STEP, NO_CONTROLS, true);
@@ -136,6 +171,7 @@ function runGame() {
     jumpQueued = false;
     const events = world.step(STEP, controls, false);
     react(events);
+    updateHints(events);
     if (events & EVENT_OVER) endGame();
   }
 

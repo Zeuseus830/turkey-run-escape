@@ -79,7 +79,7 @@ function runUntil(world, careless, memory, seconds, done) {
 function overFence(state) {
   if (state.player.grounded) return false;
   const height = FIELD.groundY - state.player.feetY;
-  if (height < 70 || height > 210) return false;
+  if (height < 70 || height > 255) return false;
   let corns = 0;
   for (const cob of state.corns) if (cob.active && cob.x > 0 && cob.x < 1280) corns += 1;
   if (corns < 2) return false;

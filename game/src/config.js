@@ -13,49 +13,61 @@ export const PLAYER = {
   halfWidth: 32,
   standHeight: 76,
   duckHeight: 46,
-  jumpVelocity: 990,
+  jumpVelocity: 1060,
   doubleJumpVelocity: 900,
-  gravity: 2650,
+  gravity: 2350,
   fastFallGravity: 5200,
   invulnerable: 1.6,
   /** A press just before landing, or a jump just after leaving a ledge, still counts. */
-  coyote: 0.08,
-  jumpBuffer: 0.12,
+  coyote: 0.11,
+  jumpBuffer: 0.16,
 };
 
 export const LIVES = 3;
 
 /** Scroll speed: starts gentle, rises steadily, and stops rising at the cap. */
-export const SPEED = { start: 330, perSecond: 2.1, max: 640 };
+export const SPEED = { start: 280, perSecond: 1.5, max: 560 };
 
-/** 50 px is a metre on screen; the score earns a point for every 10 metres run. */
+/** The run's opening stretch: only easy obstacles (fences and hay bales), widely spaced. */
+export const WARMUP_SECONDS = 18;
+/** During the warm-up the gap after each obstacle is stretched by this factor. */
+export const WARMUP_GAP_FACTOR = 1.55;
+
+/** 50 px is a metre on screen; the score earns points for every 10 metres run. */
 export const PX_PER_METRE = 50;
-export const POINTS_PER_10_METRES = 1;
+export const POINTS_PER_10_METRES = 3;
 
-/** Corn score that earns an extra life (never above the starting count). */
-export const LIFE_EVERY = 150;
+/** Corn pickups that earn an extra life (never above the starting count). */
+export const LIFE_EVERY_CORN = 8;
+
+/** Passing an obstacle by a whisker (clearance at or under this, in px) earns the near-miss bonus. */
+export const NEAR_MISS_CLEARANCE = 30;
+export const NEAR_MISS_POINTS = 10;
 
 export const OBSTACLE = {
   /** The gap after an obstacle, in seconds of travel plus pixels, so a landing always fits. */
-  gapSeconds: 0.92,
-  gapPixels: 250,
-  gapJitter: 340,
+  gapSeconds: 1.05,
+  gapPixels: 330,
+  gapJitter: 380,
   /** A duck-under sign is followed by a longer clear stretch: stand up, then jump. */
-  afterSignSeconds: 1.25,
-  afterSignPixels: 330,
+  afterSignSeconds: 1.4,
+  afterSignPixels: 400,
   /** A barrel rolls toward the turkey faster than the world scrolls. */
   barrelExtraSpeed: 135,
 };
 
 export const CORN = {
   radius: 13,
-  points: 10,
-  goldenPoints: 50,
+  points: 25,
+  goldenPoints: 100,
   goldenChance: 0.12,
   /** A line of corn along the ground appears every so often between obstacles. */
   lineEveryMin: 2.6,
   lineEveryMax: 4.4,
 };
+
+/** Corn combo: consecutive pickups without a hit raise the corn multiplier (x2, then x3). */
+export const COMBO = { twoAt: 5, threeAt: 10 };
 
 /** Zones change every 25 seconds and then cycle; only the palette and the name change. */
 export const ZONE_SECONDS = 25;

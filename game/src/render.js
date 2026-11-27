@@ -448,7 +448,7 @@ export function createRenderer(canvas) {
     context.lineWidth = 1;
   }
 
-  function drawObstacle(ob) {
+  function drawObstacle(state, ob) {
     const gy = FIELD.groundY;
     if (ob.kind === KIND_FENCE) {
       const top = gy - ob.h;
@@ -543,6 +543,11 @@ export function createRenderer(canvas) {
       context.fillRect(ob.x + 14, board.y + board.h, 9, gy - board.y - board.h);
       context.fillRect(ob.x + ob.w - 23, board.y + board.h, 9, gy - board.y - board.h);
       woodBox(board.x, board.y, board.w, board.h);
+      // A soft pulsing outline, so the one obstacle you must not jump reads at a glance.
+      context.strokeStyle = `rgba(255, 197, 61, ${0.28 + 0.22 * Math.sin(state.time * 5)})`;
+      context.lineWidth = 3;
+      context.strokeRect(board.x - 2, board.y - 2, board.w + 4, board.h + 4);
+      context.lineWidth = 1;
       context.fillStyle = '#fff6e8';
       context.textBaseline = 'middle';
       text('TURKEY DINNER', board.x + 10, board.y + board.h / 2 + 1, 15.5, '#fff6e8', 'left', 'bold');
@@ -697,13 +702,47 @@ export function createRenderer(canvas) {
     midScenery(state, zone);
     drawGround(state, zone);
 
-    for (const ob of state.obstacles) if (ob.active) drawObstacle(ob);
+    // A rolling barrel is the fastest thing on the field: while one is still entering, a
+    // flashing marker at the right edge warns that it is coming.
+    for (const ob of state.obstacles) {
+      if (!ob.active || ob.kind !== KIND_BARREL) continue;
+      if (ob.x <= FIELD.width - ob.w - 6 && ob.age >= 0.55) continue;
+      const wx = FIELD.width - 26;
+      const wy = FIELD.groundY - 96;
+      context.globalAlpha = 0.5 + 0.4 * Math.sin(state.time * 14);
+      context.fillStyle = PALETTE.wattle;
+      context.beginPath();
+      context.moveTo(wx, wy - 17);
+      context.lineTo(wx + 15, wy + 11);
+      context.lineTo(wx - 15, wy + 11);
+      context.closePath();
+      context.fill();
+      context.globalAlpha = 1;
+      text('!', wx, wy + 8, 19, '#fff6e8', 'center', 'bold');
+    }
+
+    for (const ob of state.obstacles) if (ob.active) drawObstacle(state, ob);
     for (const cob of state.corns) if (cob.active) drawCorn(state, cob);
     if (screen !== SCREEN_TITLE) drawFarmer(state, screen);
     // Blink while invulnerable after a hit: hidden on every other tenth of a second.
     const player = state.player;
     if (player.invulnerable === 0 || Math.floor(player.invulnerable * 10) % 2 === 1) drawTurkey(state, screen);
     drawParticles(state);
+    drawPopups(state);
+  }
+
+  /** Floating score notes from the world ("+25", "CLOSE! +10", "COMBO x2!"), rising and fading. */
+  function drawPopups(state) {
+    context.textBaseline = 'middle';
+    for (const p of state.popups) {
+      if (!p.active) continue;
+      const fade = Math.max(0, p.life / p.maxLife);
+      context.globalAlpha = Math.min(1, fade * 1.6);
+      text(p.text, p.x + 2, p.y + 2, p.size, 'rgba(43, 26, 16, 0.8)', 'center', 'bold');
+      text(p.text, p.x, p.y, p.size, p.color, 'center', 'bold');
+    }
+    context.globalAlpha = 1;
+    context.textBaseline = 'alphabetic';
   }
 
   function drawHud(state, muted) {
@@ -719,6 +758,7 @@ export function createRenderer(canvas) {
     text(scoreLabel(state.score), 32, 24, 27, PALETTE.text, 'left', 'bold');
     text(`${cornLabel(state.cornCount)}    ${distLabel(state.distanceM)} m`, 32, 58, 21, PALETTE.accent, 'left');
     text(ZONES[state.zoneIndex].name, 32, 84, 15, PALETTE.muted, 'left');
+    if (state.comboMult > 1) text(`COMBO ×${state.comboMult}`, 254, 84, 16, PALETTE.accent, 'right', 'bold');
     // Lives as little turkey heads, top right.
     for (let i = 0; i < LIVES; i += 1) {
       const cx = FIELD.width - 36 - i * 46;
@@ -823,7 +863,18 @@ export function createRenderer(canvas) {
       return;
     }
     drawHud(state, muted);
-    if (screen === SCREEN_PLAY) drawBanner(state);
+    if (screen === SCREEN_PLAY) {
+      drawBanner(state);
+      // First-run hints (set by main.js only in a live game, never in staged scenes).
+      if (state.hintText) {
+        context.globalAlpha = Math.max(0, Math.min(1, state.hintAlpha));
+        context.textBaseline = 'middle';
+        text(state.hintText, FIELD.width / 2 + 2, 218 + 2, 30, 'rgba(43, 26, 16, 0.85)', 'center', 'bold');
+        text(state.hintText, FIELD.width / 2, 218, 30, PALETTE.accent, 'center', 'bold');
+        context.globalAlpha = 1;
+        context.textBaseline = 'alphabetic';
+      }
+    }
     else if (screen === SCREEN_PAUSED) {
       drawPanel(440, 268, 400, 150);
       text('Paused', FIELD.width / 2, 336, 40, PALETTE.text, 'center', 'bold');

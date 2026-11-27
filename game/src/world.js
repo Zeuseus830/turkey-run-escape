@@ -4,8 +4,9 @@
 // what happened as bit flags, so the caller can react (sound, announcements) without the world
 // knowing about screens. Nothing here allocates after createWorld returns.
 import {
-  CORN, FIELD, LIFE_EVERY, LIVES, OBSTACLE, PALETTE, PLAYER, POINTS_PER_10_METRES,
-  PX_PER_METRE, SPEED, ZONE_SECONDS, ZONES,
+  COMBO, CORN, FIELD, LIFE_EVERY_CORN, LIVES, NEAR_MISS_CLEARANCE, NEAR_MISS_POINTS, OBSTACLE,
+  PALETTE, PLAYER, POINTS_PER_10_METRES, PX_PER_METRE, SPEED, WARMUP_GAP_FACTOR, WARMUP_SECONDS,
+  ZONE_SECONDS, ZONES,
 } from './config.js';
 
 export const KIND_FENCE = 0;
@@ -23,6 +24,8 @@ export const EVENT_DOUBLE = 16;
 export const EVENT_LIFE = 32;
 export const EVENT_ZONE = 64;
 export const EVENT_GOLDEN = 128;
+export const EVENT_NEARMISS = 256;
+export const EVENT_COMBO = 512;
 
 /** Collision boxes per kind, before the small forgiveness shrink: width and height off the ground. */
 const OBSTACLE_SIZE = [
@@ -42,6 +45,7 @@ export function signBoard(ob) {
 const OBSTACLE_POOL = 24;
 const CORN_POOL = 110;
 const PARTICLE_POOL = 160;
+const POPUP_POOL = 24;
 
 const PARTICLE_DUST = 0;
 const PARTICLE_FEATHER = 1;
@@ -59,19 +63,23 @@ export function createWorld(random) {
     coyoteTimer: 0, bufferTimer: 0, invulnerable: 0, flapTimer: 0, landTimer: 0,
   };
   const obstacles = [];
-  for (let i = 0; i < OBSTACLE_POOL; i += 1) obstacles.push({ active: false, kind: 0, x: 0, w: 0, h: 0, rot: 0 });
+  for (let i = 0; i < OBSTACLE_POOL; i += 1) obstacles.push({ active: false, kind: 0, x: 0, w: 0, h: 0, rot: 0, age: 0, passed: false, minClear: Infinity });
   const corns = [];
   for (let i = 0; i < CORN_POOL; i += 1) corns.push({ active: false, golden: false, x: 0, y: 0, phase: 0 });
+  const popups = [];
+  for (let i = 0; i < POPUP_POOL; i += 1) popups.push({ active: false, x: 0, y: 0, life: 0, maxLife: 1, text: '', color: '#ffffff', size: 20 });
   const particles = [];
   for (let i = 0; i < PARTICLE_POOL; i += 1) {
     particles.push({ active: false, kind: 0, x: 0, y: 0, vx: 0, vy: 0, life: 0, maxLife: 1, size: 3, color: '#ffffff', rot: 0 });
   }
   const state = {
-    player, obstacles, corns, particles,
+    player, obstacles, corns, particles, popups,
     score: 0, cornScore: 0, cornCount: 0, lives: LIVES, lifeTier: 0,
+    combo: 0, comboMult: 1, bonusScore: 0,
+    hintText: null, hintAlpha: 0,
     distancePx: 0, distanceM: 0, elapsed: 0, time: 0, scrollX: 0, speed: SPEED.start,
     zoneIndex: 0, zoneTimer: 0, lifeTimer: 0, shake: 0, farmerGap: 1,
-    spawnCooldown: 650, lineTimer: 3, dustTimer: 0,
+    spawnCooldown: 420, lineTimer: 3, dustTimer: 0,
   };
 
   function reset() {
@@ -88,9 +96,15 @@ export function createWorld(random) {
     for (const ob of obstacles) ob.active = false;
     for (const cob of corns) cob.active = false;
     for (const p of particles) p.active = false;
+    for (const p of popups) p.active = false;
     state.score = 0;
     state.cornScore = 0;
     state.cornCount = 0;
+    state.combo = 0;
+    state.comboMult = 1;
+    state.bonusScore = 0;
+    state.hintText = null;
+    state.hintAlpha = 0;
     state.lives = LIVES;
     state.lifeTier = 0;
     state.distancePx = 0;
@@ -104,7 +118,8 @@ export function createWorld(random) {
     state.shake = 0;
     // The farmer starts a little behind and falls back as the run goes clean; a hit lets him close in.
     state.farmerGap = 0.3;
-    state.spawnCooldown = 650;
+    // No obstacle spawns during the first ~1.5 s: the turkey gets a clean break from the gate.
+    state.spawnCooldown = 420;
     state.lineTimer = 3;
     state.dustTimer = 0;
   }
@@ -122,6 +137,23 @@ export function createWorld(random) {
     p.x = x; p.y = y; p.vx = vx; p.vy = vy;
     p.life = life; p.maxLife = life; p.size = size; p.color = color;
     p.rot = random() * Math.PI * 2;
+  }
+
+  /** A floating score note ("+25", "CLOSE! +10", "COMBO x2!") that rises and fades. */
+  function spawnPopup(text, x, y, color, size = 20) {
+    const p = freeOf(popups);
+    if (p === null) return;
+    p.active = true;
+    p.x = x; p.y = y;
+    p.life = 0.9; p.maxLife = 0.9;
+    p.text = text; p.color = color; p.size = size;
+  }
+
+  /** The corn multiplier a combo count earns: x2 from five straight pickups, x3 from ten. */
+  function comboMultFor(combo) {
+    if (combo >= COMBO.threeAt) return 3;
+    if (combo >= COMBO.twoAt) return 2;
+    return 1;
   }
 
   function dustBurst(count, spread) {
@@ -176,6 +208,8 @@ export function createWorld(random) {
   }
 
   function pickKind() {
+    // In the warm-up only the two classic jumpables appear: no signs, no barrels, no surprises.
+    if (state.elapsed < WARMUP_SECONDS) return random() < 0.5 ? KIND_FENCE : KIND_HAY;
     const roll = random();
     if (roll < 0.20) return KIND_FENCE;
     if (roll < 0.39) return KIND_HAY;
@@ -201,12 +235,17 @@ export function createWorld(random) {
     ob.w = size.w;
     ob.h = size.h;
     ob.rot = 0;
+    ob.age = 0;
+    ob.passed = false;
+    ob.minClear = Infinity;
     // The gap until the next obstacle: enough travel to land, recover and jump again, always.
+    // The warm-up stretches every gap so the opening run breathes.
+    const stretch = state.elapsed < WARMUP_SECONDS ? WARMUP_GAP_FACTOR : 1;
     if (kind === KIND_SIGN) {
-      state.spawnCooldown = state.speed * OBSTACLE.afterSignSeconds + OBSTACLE.afterSignPixels + random() * OBSTACLE.gapJitter;
+      state.spawnCooldown = (state.speed * OBSTACLE.afterSignSeconds + OBSTACLE.afterSignPixels + random() * OBSTACLE.gapJitter) * stretch;
       if (random() < 0.55) cornLine(ob.x - 30, 4, FIELD.groundY - 26);
     } else {
-      state.spawnCooldown = state.speed * OBSTACLE.gapSeconds + OBSTACLE.gapPixels + size.w + random() * OBSTACLE.gapJitter;
+      state.spawnCooldown = (state.speed * OBSTACLE.gapSeconds + OBSTACLE.gapPixels + size.w + random() * OBSTACLE.gapJitter) * stretch;
       if (kind !== KIND_BARREL && random() < 0.5) cornArc(ob);
     }
   }
@@ -340,15 +379,36 @@ export function createWorld(random) {
     for (const ob of obstacles) {
       if (!ob.active) continue;
       ob.x -= move;
+      ob.age += dt;
       if (ob.kind === KIND_BARREL) {
         ob.x -= OBSTACLE.barrelExtraSpeed * dt;
         ob.rot += (move + OBSTACLE.barrelExtraSpeed * dt) / 29;
       }
       if (ob.x + ob.w < -90) { ob.active = false; continue; }
+      if (!harmless) {
+        // Near miss: while a jumpable obstacle overlaps the turkey's column, remember the
+        // smallest clearance over it; once it is fully past, a whisker earns the bonus.
+        const pb = playerBox();
+        const bb = obstacleBox(ob);
+        if (ob.kind !== KIND_SIGN && pb.x < bb.x + bb.w && pb.x + pb.w > bb.x) {
+          const clear = bb.y - (pb.y + pb.h);
+          if (clear < ob.minClear) ob.minClear = clear;
+        }
+        if (!ob.passed && ob.x + ob.w < pb.x) {
+          ob.passed = true;
+          if (ob.minClear > 0 && ob.minClear <= NEAR_MISS_CLEARANCE) {
+            state.bonusScore += NEAR_MISS_POINTS;
+            spawnPopup(`CLOSE! +${NEAR_MISS_POINTS}`, PLAYER.x + 14, player.feetY - 118, PALETTE.accent, 21);
+            events |= EVENT_NEARMISS;
+          }
+        }
+      }
       if (harmless || player.invulnerable > 0) continue;
       if (overlaps(playerBox(), obstacleBox(ob))) {
         ob.active = false;
         state.lives -= 1;
+        state.combo = 0;
+        state.comboMult = 1;
         player.invulnerable = PLAYER.invulnerable;
         state.shake = 0.45;
         state.farmerGap = Math.max(0, state.farmerGap - 0.5);
@@ -370,10 +430,20 @@ export function createWorld(random) {
       if (boxHitsCircle(playerBox(), cob.x, bobY, CORN.radius + 9)) {
         cob.active = false;
         state.cornCount += 1;
-        state.cornScore += cob.golden ? CORN.goldenPoints : CORN.points;
+        state.combo += 1;
+        const multBefore = state.comboMult;
+        state.comboMult = comboMultFor(state.combo);
+        const gained = (cob.golden ? CORN.goldenPoints : CORN.points) * state.comboMult;
+        state.cornScore += gained;
+        spawnPopup(`+${gained}`, cob.x, bobY - 26, cob.golden ? PALETTE.golden : PALETTE.corn, cob.golden ? 24 : 19);
+        if (state.comboMult > multBefore) {
+          spawnPopup(`COMBO x${state.comboMult}!`, PLAYER.x + 10, player.feetY - 132, PALETTE.accent, 23);
+          events |= EVENT_COMBO;
+        }
         sparkBurst(cob.x, bobY, cob.golden);
         events |= cob.golden ? EVENT_GOLDEN : EVENT_CORN;
-        const tier = Math.floor(state.cornScore / LIFE_EVERY);
+        // An extra life every LIFE_EVERY_CORN pickups, however the combo scored them.
+        const tier = Math.floor(state.cornCount / LIFE_EVERY_CORN);
         if (tier > state.lifeTier) {
           state.lifeTier = tier;
           if (state.lives < LIVES) {
@@ -386,8 +456,14 @@ export function createWorld(random) {
     }
 
     updateParticles(dt);
+    for (const p of popups) {
+      if (!p.active) continue;
+      p.life -= dt;
+      if (p.life <= 0) { p.active = false; continue; }
+      p.y -= 44 * dt;
+    }
     state.distanceM = Math.floor(state.distancePx / PX_PER_METRE);
-    state.score = Math.floor(state.distancePx / (PX_PER_METRE * 10)) * POINTS_PER_10_METRES + state.cornScore;
+    state.score = Math.floor(state.distancePx / (PX_PER_METRE * 10)) * POINTS_PER_10_METRES + state.cornScore + state.bonusScore;
     return events;
   }
 
