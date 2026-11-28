@@ -149,8 +149,10 @@ export function createWorld(random) {
     p.text = text; p.color = color; p.size = size;
   }
 
-  /** The corn multiplier a combo count earns: x2 from five straight pickups, x3 from ten. */
+  /** The corn multiplier a combo count earns: x2 from five straight pickups, up to x5 from twenty-four. */
   function comboMultFor(combo) {
+    if (combo >= COMBO.fiveAt) return 5;
+    if (combo >= COMBO.fourAt) return 4;
     if (combo >= COMBO.threeAt) return 3;
     if (combo >= COMBO.twoAt) return 2;
     return 1;
@@ -372,7 +374,7 @@ export function createWorld(random) {
         for (const ob of obstacles) {
           if (ob.active && ob.x > FIELD.width - 160 && ob.x < FIELD.width + 460) { clear = false; break; }
         }
-        if (clear) cornLine(FIELD.width + 60, 4 + Math.floor(random() * 3), FIELD.groundY - 24);
+        if (clear) cornLine(FIELD.width + 60, 5 + Math.floor(random() * 3), FIELD.groundY - 24);
       }
     }
 

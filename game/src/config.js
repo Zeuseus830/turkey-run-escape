@@ -17,7 +17,7 @@ export const PLAYER = {
   doubleJumpVelocity: 900,
   gravity: 2350,
   fastFallGravity: 5200,
-  invulnerable: 1.6,
+  invulnerable: 2.0,
   /** A press just before landing, or a jump just after leaving a ledge, still counts. */
   coyote: 0.11,
   jumpBuffer: 0.16,
@@ -60,14 +60,14 @@ export const CORN = {
   radius: 13,
   points: 25,
   goldenPoints: 100,
-  goldenChance: 0.12,
+  goldenChance: 0.19,
   /** A line of corn along the ground appears every so often between obstacles. */
-  lineEveryMin: 2.6,
-  lineEveryMax: 4.4,
+  lineEveryMin: 2.0,
+  lineEveryMax: 3.4,
 };
 
-/** Corn combo: consecutive pickups without a hit raise the corn multiplier (x2, then x3). */
-export const COMBO = { twoAt: 5, threeAt: 10 };
+/** Corn combo: consecutive pickups without a hit raise the corn multiplier (x2, x3, x4, then x5). */
+export const COMBO = { twoAt: 5, threeAt: 10, fourAt: 16, fiveAt: 24 };
 
 /** Zones change every 25 seconds and then cycle; only the palette and the name change. */
 export const ZONE_SECONDS = 25;
